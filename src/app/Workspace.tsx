@@ -1,115 +1,153 @@
 import { useState } from "react";
-import type { Brush } from "../shared/document";
-import { TerrainCanvas, TerrainPanel } from "../features/terrain";
-import { RainfallPanel } from "../features/rainfall";
-import { RiverPanel } from "../features/river";
-import { VegetationPanel } from "../features/vegetation";
-import { ReplayPanel } from "../features/replay";
-import { useExperiment } from "./useExperiment";
+import type { Brush, ViewLayer } from "../shared/types";
+import { useDuneExperiment } from "../features/wind/model/useDuneExperiment";
+import { DuneCanvas } from "../features/wind/ui/DuneCanvas";
+import { WindPanel } from "../features/wind/ui/WindPanel";
+import { BudgetPanel } from "../features/wind/ui/BudgetPanel";
+import { ReplayPanel } from "../features/wind/ui/ReplayPanel";
+import { ToolPanel, type Tool } from "../features/wind/ui/ToolPanel";
+import { massTotal } from "../shared/mass";
+import { crestLine } from "../features/wind/model/engine";
+
 export function Workspace() {
-  const experiment = useExperiment();
-  const [tool, setTool] = useState<Brush>("raise");
+  const experiment = useDuneExperiment(64);
+  const [tool, setTool] = useState<Tool>("raise");
   const [radius, setRadius] = useState(5);
-  const [layer, setLayer] = useState("water");
-  const [compare, setCompare] = useState(false);
-  const { state, initial, frames, cursor, saved } = experiment;
-  const oldFrame = saved?.frames[Math.min(cursor, saved.frames.length - 1)];
+  const [layer, setLayer] = useState<ViewLayer>("terrain");
+  const [showHops, setShowHops] = useState(true);
+  const { state, compareState } = experiment;
+  const sculptTool: Brush = tool === "ridge" ? "raise" : tool;
+  const compareCrest = compareState && experiment.region ? crestLine(compareState, experiment.region) : [];
+
   return (
-    <div className="erosion-app">
+    <div className="dune-app">
       <header>
         <div>
-          <span className="eyebrow">LANDSCAPE LAB</span>
+          <span className="eyebrow">AEOLIAN LAB</span>
           <h1>
-            山河之间 <span>地貌侵蚀实验沙盘</span>
+            干沙风成沙丘 <span>跃移 · 滑塌 · 收支实验沙盘</span>
           </h1>
         </div>
-        <div className="actions">
-          <button
-            onClick={experiment.step}
-            disabled={experiment.running || cursor !== frames.length - 1}
-          >
-            推进一步
-          </button>
-          <button
-            className="primary"
-            disabled={cursor !== frames.length - 1}
-            onClick={experiment.toggle}
-          >
-            {experiment.running ? "暂停演化" : "开始降雨"}
-          </button>
+        <div className="header-stat">
+          <div>
+            <span>步 / 时刻</span>
+            <strong>
+              {state.step} · {state.time.toFixed(1)} h
+            </strong>
+          </div>
+          <div>
+            <span>当前风向</span>
+            <strong>{state.windDir.some((d) => d < 0) ? "← 向西" : "向东 →"}</strong>
+          </div>
+          <div>
+            <span>台账误差</span>
+            <strong className={experiment.labelError < 1e-3 ? "ok" : "warn"}>
+              {experiment.labelError.toExponential(1)}
+            </strong>
+          </div>
         </div>
       </header>
-      <main className="erosion-layout">
-        <aside>
-          <TerrainPanel
+
+      <main className="dune-layout">
+        <aside className="left">
+          <ToolPanel
             tool={tool}
-            choose={setTool}
+            setTool={setTool}
             radius={radius}
             setRadius={setRadius}
-            reset={experiment.fresh}
+            layer={layer}
+            setLayer={setLayer}
+            showHops={showHops}
+            setShowHops={setShowHops}
+            onGapPreset={experiment.loadGap}
+            onFlatPreset={experiment.loadFlat}
+            running={experiment.running}
+            stepIndex={experiment.cursor}
           />
-          <RainfallPanel weather={experiment.weather} update={experiment.setWeather} />
-          <VegetationPanel state={state} tool={tool} choose={setTool} />
+          <WindPanel
+            config={state.config}
+            disabled={experiment.running || experiment.cursor !== experiment.frames.length - 1}
+            onChange={(next) => experiment.updateConfig(next)}
+          />
         </aside>
-        <div className="landscape-center">
-          <div className="canvas-heading">
-            <strong>上游山谷 / 实验 B</strong>
-            <span>t = {state.time.toFixed(1)} h</span>
-          </div>
-          <div className={compare && oldFrame ? "comparison terrain-stage" : "terrain-stage"}>
+
+        <div className="stage-column">
+          <div className={compareState ? "canvas-pair compare" : "canvas-pair"}>
             <figure>
-              <TerrainCanvas
+              <DuneCanvas
                 state={state}
                 layer={layer}
-                onPaint={
-                  state.time === 0 && !experiment.running
-                    ? (x, y) => experiment.paint(x, y, radius, tool)
-                    : undefined
-                }
+                tool={tool}
+                brushRadius={radius}
+                region={experiment.region}
+                crest={experiment.crest}
+                showHops={showHops}
+                onSculpt={(x, y) => experiment.paint(x, y, radius, sculptTool)}
+                onRegion={experiment.chooseRegion}
               />
               <figcaption>
-                当前实验 ·{" "}
-                {state.time === 0 ? "拖动塑形或种植，准备好后开始降雨" : "蓝色为水流，深绿为植被"}
+                主实验 · {state.config.mode === "steady" ? "始终同向" : "轮流反向"} · 初始沙量{" "}
+                {experiment.initialSand.toFixed(2)}
               </figcaption>
             </figure>
-            {compare && oldFrame && (
+            {compareState && (
               <figure>
-                <TerrainCanvas state={oldFrame} layer={layer} label="保留实验沙盘" />
+                <DuneCanvas
+                  state={compareState}
+                  layer={layer}
+                  tool="ridge"
+                  brushRadius={radius}
+                  region={experiment.region}
+                  crest={compareCrest}
+                  showHops={showHops}
+                  onSculpt={() => undefined}
+                  onRegion={() => undefined}
+                />
                 <figcaption>
-                  实验 A · {oldFrame.time.toFixed(1)} h · 原降雨{" "}
-                  {Math.round(saved!.weather.rain * 300)} mm/h
+                  对照实验 · {compareState.config.mode === "steady" ? "始终同向" : "轮流反向"} ·
+                  初始沙量 {massTotal(experiment.saved!.initial.sand).toFixed(2)}
                 </figcaption>
               </figure>
             )}
           </div>
           <ReplayPanel
-            frames={frames}
-            cursor={cursor}
-            seek={experiment.seek}
-            saved={saved}
-            save={experiment.save}
-            reset={experiment.reset}
-            compare={() => setCompare((value) => !value)}
+            cursor={experiment.cursor}
+            frameCount={experiment.frames.length}
+            running={experiment.running}
+            budgets={experiment.budgets}
+            onSeek={experiment.seek}
+            onToggle={experiment.toggle}
+            onStep={experiment.step}
+            onReset={experiment.reset}
+            onSave={experiment.saveSnapshot}
+            onCompare={experiment.toggleCompare}
+            hasSaved={!!experiment.saved}
           />
         </div>
-        <aside>
-          <RiverPanel state={state} initial={initial} layer={layer} setLayer={setLayer} />
-          <section>
-            <h2>试验条件</h2>
-            <dl>
-              <div>
-                <dt>计算网格</dt>
-                <dd>64 × 64</dd>
-              </div>
-              <div>
-                <dt>边界</dt>
-                <dd>南侧自由出流</dd>
-              </div>
-              <div>
-                <dt>模式</dt>
-                <dd>水沙守恒教学模型</dd>
-              </div>
-            </dl>
+
+        <aside className="right">
+          <BudgetPanel
+            state={state}
+            latest={experiment.latest}
+            initialSand={experiment.initialSand}
+            residual={experiment.residual}
+            region={experiment.region}
+            crest={experiment.crest}
+            regionStartSand={experiment.regionStartSand}
+          />
+          <section className="panel legend">
+            <h2>图例与机理</h2>
+            <ul>
+              <li><i className="swatch s-sand" />可耗表层沙（吹净即停供）</li>
+              <li><i className="swatch s-air" />空中跃移沙（可越脊、可出界）</li>
+              <li><i className="swatch s-wake" />背风弱风区（庇护系数低）</li>
+              <li><i className="swatch s-gap" />窄缺口穿堂加速带</li>
+              <li><i className="swatch s-ridge" />圈定的脊线跟踪区域</li>
+            </ul>
+            <p className="hint">
+              休止角 34°：相邻坡差超限时仅表层沙向下坡滑塌，基岩不动；
+              滑塌、跃移、外流全程逐格守恒，物源视图中的颜色即真实来料台账。
+            </p>
           </section>
         </aside>
       </main>
